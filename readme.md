@@ -2,7 +2,15 @@
 
 Lab de estudo de Jenkins com Docker, baseado no curso **Jenkins 101** do canal DevOps Journey ([vídeo](https://www.youtube.com/watch?v=6YZvp2GwT0A) · [repositório original](https://github.com/devopsjourney1/jenkins-101)).
 
-O curso original foi gravado com versões antigas do Jenkins e dos plugins, que hoje já não funcionam. Este repositório traz o lab **atualizado para a versão LTS atual** (dezembro de 2026), com as correções documentadas abaixo.
+O curso original foi gravado com versões antigas do Jenkins, dos plugins e do Python, e hoje várias partes não funcionam mais. Este repositório traz o lab **atualizado para a versão LTS atual** (dezembro de 2026), com todas as correções documentadas abaixo.
+
+## O que foi construído
+
+- Jenkins LTS (Java 21) em Docker, com Blue Ocean e plugins atualizados.
+- **Agentes Docker descartáveis**: o Jenkins cria um container novo para cada build, via cloud Docker + socat.
+- Um agente **Alpine** genérico e um agente **Python** próprio (`agents/python/Dockerfile`).
+- Jobs simples (shell) e jobs ligados ao Git.
+- Um **pipeline declarativo** (`Jenkinsfile`) com os estágios Build, Test e Deliver, disparado automaticamente por **polling do SCM**.
 
 ## O que mudou em relação ao original
 
@@ -13,6 +21,10 @@ O curso original foi gravado com versões antigas do Jenkins e dos plugins, que 
 | Erros de "unsatisfied dependencies" no Manage Jenkins | O plugin `json-path-api` (dependência do Token Macro) não foi instalado, e isso derrubou em cascata GitHub, Favorite e Blue Ocean | `json-path-api` adicionado à lista de plugins no Dockerfile |
 | Agente Docker não conectava | A imagem `jenkins/agent:alpine-jdk11` usa um Java incompatível com o controller atual | Agente trocado para `jenkins/agent:alpine-jdk21` |
 | IP do socat muda a cada restart | O container era criado sem nome, e o Jenkins apontava para um IP fixo | Container criado com `--name socat` e Docker Host URI `tcp://socat:2375` |
+| Agente Python do curso ficava **offline** (`All nodes of label 'docker-agent-python' are offline`) | A imagem `devopsjourney1/myjenkinsagents:python` usa um Java antigo e não conecta ao controller atual | Agente próprio em `agents/python/Dockerfile`, baseado em `jenkins/agent:alpine-jdk21` |
+| `pull access denied for myjenkins-agent-python` e template desativado ("Template provisioning failed") | O Jenkins tentou baixar do Docker Hub uma imagem que só existe localmente | **Pull strategy: Never pull** no template. Após um erro, o Jenkins desativa o template por alguns minutos |
+| `error: externally-managed-environment` no `pip install` | O Python do Alpine atual é gerenciado pelo sistema (PEP 668) e recusa `pip install` global | Ambiente virtual (`python3 -m venv .venv`) nos estágios do pipeline |
+| `ModuleNotFoundError: No module named 'pipes'` ao rodar o `hello.py` | `fire==0.4.0` usa o módulo `pipes`, removido no Python 3.13, e o Alpine atual traz o Python 3.14 | `myapp/requirements.txt` atualizado para `fire>=0.7.0` |
 
 > **Nota:** o Blue Ocean está *deprecated* (não recebe mais desenvolvimento). Ele foi mantido para acompanhar o curso, e a troca pelo **Pipeline Graph View** está planejada.
 
@@ -90,7 +102,7 @@ docker inspect socat | grep IPAddress
 - **Docker Host URI:** `tcp://socat:2375`. A porta é 2375, a porta interna da rede; a 2376 é só a exposta para o host.
 - **Enabled:** marcado. Valide com **Test Connection**.
 
-**Docker Agent template**
+### Template do agente Alpine
 
 | Campo | Valor |
 |---|---|
@@ -102,16 +114,64 @@ docker inspect socat | grep IPAddress
 
 No job, em **Restrict where this project can be run**, use o label `docker-agent-alpine`.
 
+### Template do agente Python
+
+A imagem é construída a partir de [`agents/python/Dockerfile`](agents/python/Dockerfile):
+
+```
+docker build -t myjenkins-agent-python:lts ./agents/python
+```
+
+| Campo | Valor |
+|---|---|
+| Labels / Name | `docker-agent-python` |
+| Docker Image | `myjenkins-agent-python:lts` |
+| Remote File System Root | `/home/jenkins` |
+| Pull strategy | **Never pull** (a imagem é local e não existe no Docker Hub) |
+| Connect method | Attach Docker container |
+
+## Pipeline com SCM
+
+O [`Jenkinsfile`](Jenkinsfile) define o pipeline como código, versionado junto com a aplicação (`myapp/`):
+
+```groovy
+pipeline {
+    agent { node { label 'docker-agent-python' } }
+    triggers { pollSCM 'H/5 * * * *' }
+    stages {
+        stage('Build')   { /* cria o venv e instala as dependências */ }
+        stage('Test')    { /* roda o hello.py */ }
+        stage('Deliver') { /* etapa de entrega (placeholder) */ }
+    }
+}
+```
+
+**Configuração do job** (*New Item → Pipeline*), em **Pipeline**:
+
+- **Definition:** Pipeline script from SCM
+- **SCM:** Git, com a URL deste repositório
+- **Branch Specifier:** `*/main`
+- **Script Path:** `Jenkinsfile`
+
+**Como funciona o trigger:** o `pollSCM 'H/5 * * * *'` faz o Jenkins consultar o repositório a cada cerca de 5 minutos e rodar um build quando há commit novo (o log mostra `Started by an SCM change`). O `H` deixa o Jenkins escolher o minuto exato, para não concentrar vários jobs no mesmo instante. O trigger só é registrado depois do **primeiro build manual**, porque é nele que o Jenkins lê o `Jenkinsfile`.
+
+**Polling vs. webhook:** o polling é a opção simples para um lab local, já que o GitHub não consegue chamar o `localhost`. Em ambientes reais, o comum é usar **webhook**, em que o GitHub avisa o Jenkins no momento do push.
+
 ## Lições aprendidas
 
 - **`$(VAR)` ≠ `${VAR}` no shell.** `$( )` executa um comando, e `${ }` lê uma variável. Um build pode terminar com `SUCCESS` mesmo com erro dentro de um `echo`, então sempre leia o log.
 - **Branch `main` vs `master`.** No job ligado ao Git, o Branch Specifier precisa bater com a branch do repositório (`*/main`).
 - **O workspace do job é descartável.** O Jenkins faz `git checkout -f` a cada build. Edite o código no repositório (local → push → GitHub), nunca dentro do container.
 - **PowerShell vs bash.** `grep` não existe no PowerShell (use `Select-String`), e `<container_id>` em documentação é um espaço reservado, não um comando.
-- **"doesn't have label …" com o build em fila** costuma indicar que a cloud não consegue criar o agente: confira o Docker Host URI, o Test Connection e o Enabled.
+- **Duas mensagens de label diferentes.** `doesn't have label …` significa que nenhum template responde por esse label (cloud desativada, template desativado por erro ou label errado). `All nodes of label … are offline` significa que o agente existe mas não conseguiu conectar (por exemplo, Java incompatível).
+- **Um erro de provisionamento desativa o template.** O Jenkins mostra o motivo no próprio template, com um aviso laranja. Corrija a causa e espere a reativação.
+- **Trigger na interface ≠ trigger no Jenkinsfile.** O campo *Poll SCM* da tela do job aceita só a expressão cron. A sintaxe `triggers { pollSCM '...' }` pertence ao `Jenkinsfile`. Manter o trigger no `Jenkinsfile` deixa a configuração versionada (*pipeline as code*).
+- **Cada `sh` é um shell novo.** Ao usar um venv, ative-o (`. .venv/bin/activate`) em cada bloco `sh` que precisar dele.
+- **Dependências antigas quebram com linguagens novas.** Um projeto de poucos anos atrás falhou porque a biblioteca não acompanhou o Python. Como o agente é descartável e usa sempre o Python mais novo do Alpine, o caminho foi atualizar a dependência, e não fixar uma versão antiga.
 
 ## Próximos passos
 
-- [ ] Agente Python próprio, baseado em `jenkins/agent:alpine-jdk21`. O `devopsjourney1/myjenkinsagents:python` do curso usa uma versão antiga do Java.
-- [ ] Substituir o Blue Ocean pelo Pipeline Graph View.
-- [ ] Pipelines com Jenkinsfile.
+- [ ] Substituir o Blue Ocean pelo **Pipeline Graph View**.
+- [ ] Trocar o polling por **webhook** (por exemplo, com um túnel para expor o Jenkins local).
+- [ ] Preencher o estágio *Deliver* com algo real (por exemplo, empacotar a app ou construir uma imagem Docker).
+- [ ] Versão do README em inglês.
