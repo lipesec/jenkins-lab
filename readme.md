@@ -8,11 +8,11 @@ O curso original foi gravado com versões antigas do Jenkins, dos plugins e do P
 
 ## O que foi construído
 
-- Jenkins LTS (Java 21) em Docker, com Blue Ocean e plugins atualizados.
+- Jenkins LTS (Java 21) em Docker, com Pipeline Graph View e plugins atualizados.
 - **Agentes Docker descartáveis**: o Jenkins cria um container novo para cada build, via cloud Docker + socat.
 - Um agente **Alpine** genérico e um agente **Python** próprio (`agents/python/Dockerfile`).
 - Jobs simples (shell) e jobs ligados ao Git.
-- Um **pipeline declarativo** (`Jenkinsfile`) com os estágios Build, Test e Deliver, disparado automaticamente por **polling do SCM**.
+- Um **pipeline declarativo** (`Jenkinsfile`) com os estágios Build, Test e Deliver, disparado automaticamente por **webhook do GitHub**.
 
 ## O que mudou em relação ao original
 
@@ -27,8 +27,10 @@ O curso original foi gravado com versões antigas do Jenkins, dos plugins e do P
 | `pull access denied for myjenkins-agent-python` e template desativado ("Template provisioning failed") | O Jenkins tentou baixar do Docker Hub uma imagem que só existe localmente | **Pull strategy: Never pull** no template. Após um erro, o Jenkins desativa o template por alguns minutos |
 | `error: externally-managed-environment` no `pip install` | O Python do Alpine atual é gerenciado pelo sistema (PEP 668) e recusa `pip install` global | Ambiente virtual (`python3 -m venv .venv`) nos estágios do pipeline |
 | `ModuleNotFoundError: No module named 'pipes'` ao rodar o `hello.py` | `fire==0.4.0` usa o módulo `pipes`, removido no Python 3.13, e o Alpine atual traz o Python 3.14 | `myapp/requirements.txt` atualizado para `fire>=0.7.0` |
+| Blue Ocean continuava na lista de plugins depois de trocar o `Dockerfile` | O volume `jenkins-data` guarda os plugins já instalados, e a imagem nova não os remove | Desinstalar pela interface (*Manage Jenkins → Plugins → Installed plugins*), de cima para baixo, e reiniciar |
+| Webhook do GitHub retornava `403 No valid crumb was included in the request` | A Payload URL não tinha `/github-webhook/`. O POST caiu na raiz do Jenkins, que exige crumb (proteção CSRF) | Payload URL `https://<túnel>/github-webhook/`, com a barra final, e *Redeliver* |
 
-> **Nota:** o Blue Ocean está *deprecated* (não recebe mais desenvolvimento). Ele foi mantido para acompanhar o curso, e a troca pelo **Pipeline Graph View** está planejada.
+> **Nota:** o curso original usava o Blue Ocean, que está *deprecated*. Foi trocado pelo **Pipeline Graph View** (plugin `pipeline-graph-view`), que aparece como *Stages* no job.
 
 ## Instalação
 
@@ -139,7 +141,7 @@ O [`Jenkinsfile`](Jenkinsfile) define o pipeline como código, versionado junto 
 ```groovy
 pipeline {
     agent { node { label 'docker-agent-python' } }
-    triggers { pollSCM 'H/5 * * * *' }
+    triggers { githubPush() } 
     stages {
         stage('Build')   { /* cria o venv e instala as dependências */ }
         stage('Test')    { /* roda o hello.py */ }
@@ -155,9 +157,11 @@ pipeline {
 - **Branch Specifier:** `*/main`
 - **Script Path:** `Jenkinsfile`
 
-**Como funciona o trigger:** o `pollSCM 'H/5 * * * *'` faz o Jenkins consultar o repositório a cada cerca de 5 minutos e rodar um build quando há commit novo (o log mostra `Started by an SCM change`). O `H` deixa o Jenkins escolher o minuto exato, para não concentrar vários jobs no mesmo instante. O trigger só é registrado depois do **primeiro build manual**, porque é nele que o Jenkins lê o `Jenkinsfile`.
+**Como funciona o trigger:** o `githubPush()` faz o Jenkins rodar um build quando o GitHub avisa de um push (o log mostra `Started by GitHub push`). Ele só é registrado depois do **primeiro build manual**, porque é nele que o Jenkins lê o `Jenkinsfile`.
 
-**Polling vs. webhook:** o polling é a opção simples para um lab local, já que o GitHub não consegue chamar o `localhost`. Em ambientes reais, o comum é usar **webhook**, em que o GitHub avisa o Jenkins no momento do push.
+**Webhook com túnel:** o Jenkins roda no `localhost`, e o GitHub não o alcança. Um túnel do Cloudflare (`cloudflared tunnel --url http://localhost:8080`) dá uma URL pública temporária. Em *Settings → Webhooks* do repositório, use a Payload URL `https://<túnel>/github-webhook/`, content type `application/json` e só o evento *push*. Em *Manage Jenkins → System*, a **Jenkins URL** é a do túnel.
+
+O túnel expõe o Jenkins à internet. Mantenha-o aberto só durante o uso, com o login do Jenkins ligado. A URL muda a cada execução.
 
 ## Lições aprendidas
 
@@ -173,9 +177,9 @@ pipeline {
 
 ## Próximos passos
 
-- [ ] Substituir o Blue Ocean pelo **Pipeline Graph View**.
-- [ ] Trocar o polling por **webhook** (por exemplo, com um túnel para expor o Jenkins local).
+- [x] Substituir o Blue Ocean pelo **Pipeline Graph View**.
+- [x] Trocar o polling por **webhook** (por exemplo, com um túnel para expor o Jenkins local).
 - [ ] Preencher o estágio *Deliver* com algo real (por exemplo, empacotar a app ou construir uma imagem Docker).
-- [ ] Versão do README em inglês.
+- [ ] Versão do README em inglês.SSS
 
 
