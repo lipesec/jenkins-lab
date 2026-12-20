@@ -177,3 +177,5 @@ pipeline {
 - [ ] Trocar o polling por **webhook** (por exemplo, com um túnel para expor o Jenkins local).
 - [ ] Preencher o estágio *Deliver* com algo real (por exemplo, empacotar a app ou construir uma imagem Docker).
 - [ ] Versão do README em inglês.
+
+
