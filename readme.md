@@ -1,5 +1,7 @@
 # Jenkins Lab
 
+🇬🇧 [English version](README.en.md)
+
 Lab de estudo de Jenkins com Docker, baseado no curso **Jenkins 101** do canal DevOps Journey ([vídeo](https://www.youtube.com/watch?v=6YZvp2GwT0A) · [repositório original](https://github.com/devopsjourney1/jenkins-101)).
 
 O curso original foi gravado com versões antigas do Jenkins, dos plugins e do Python, e hoje várias partes não funcionam mais. Este repositório traz o lab **atualizado para a versão LTS atual** (dezembro de 2026), com todas as correções documentadas abaixo.
